@@ -5,7 +5,7 @@ Round 2 §6. Detects when the matrix's predictions have diverged from observed r
 production-derived items while a sealed per-class holdout is preserved untouched.
 
 IDENTITY PRINCIPLE (Emmanuel, 2026-06-16): **a model's identity is its `model_id`.** A
-different id (claude-opus-4-7 vs 4-8, kimi-k2.6 vs k2.7) is a *different model* and gets its
+different id (opus-4-7 vs 4-8, kimi-k2.6 vs k2.7) is a *different model* and gets its
 own cell, cold-started from scratch — capabilities are NEVER blended across versions, because
 a new version can regress and a blend would describe neither model. Cells are keyed by
 `model_id`, so this is automatic. We therefore deliberately do **not** have a `version_hash`-

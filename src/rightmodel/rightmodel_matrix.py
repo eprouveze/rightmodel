@@ -8,7 +8,7 @@ cells** (μ ± σ) the router consults for the capability-bar and quality-premiu
 cascade stages.
 
 MODEL IDENTITY (Emmanuel, 2026-06-16): a cell is keyed by ``(task_class, model_id)``.
-``model_id`` IS the model's identity — claude-opus-4-7 and claude-opus-4-8 (or kimi-k2.6
+``model_id`` IS the model's identity — opus-4-7 and opus-4-8 (or kimi-k2.6
 vs k2.7) are *different models* with *different cells*, each cold-started and evaluated
 from scratch. Capabilities are never blended across versions: a new version can regress,
 so a blended estimate would describe neither. A new model is just a new model_id → a new
@@ -42,9 +42,11 @@ at half weight versus production.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from dataclasses import dataclass, field
 
+from .model_aliases import canonical_model
 from .model_prices import SEED_PRIOR
 from .rightmodel_ledger import LedgerRow, RightModelLedger
 from .rightmodel_types import TASK_CLASSES, CellState, Outcome
@@ -123,7 +125,16 @@ class CapabilityMatrix:
         return self._cells
 
     def _fit_class(self, task_class: str) -> dict[tuple[str, str], Cell]:
-        rows = self._ledger.rows(task_class=task_class)
+        # Old rows keyed on a floating alias count under the id the alias meant on
+        # the event date; unknowable ones are dropped (never guessed). 2026-09-23.
+        rows = []
+        for r in self._ledger.rows(task_class=task_class):
+            if r.source == "gold_chassis":
+                continue
+            mid = canonical_model(r.model, r.ts, r.basis)
+            if mid is None:
+                continue
+            rows.append(r if mid == r.model else dataclasses.replace(r, model=mid))
         ratings: dict[str, float] = {}
         eff_n: dict[str, float] = {}
         version_hash: dict[str, str] = {}
@@ -140,7 +151,8 @@ class CapabilityMatrix:
                 version_hash[row.model] = row.version_hash
             cov = lang_cov.setdefault(row.model, {})
             cov[row.lang] = cov.get(row.lang, 0) + 1
-
+            # P1: split evidence into collision (full weight) vs solo (half
+            # weight), so solo rows move mu instead of only shrinking sigma.
             if row.collision_group is None:
                 w = _SOLO_WEIGHT * (
                     _SYNTHETIC_WEIGHT if row.source == "synthetic" else 1.0
@@ -154,8 +166,16 @@ class CapabilityMatrix:
                     _SYNTHETIC_WEIGHT if row.source == "synthetic" else 1.0
                 )
 
-        for group in self._ledger.collisions(task_class):
-            self._update_ratings_from_group(group, ratings)
+        # Duels are regrouped from the MAPPED rows (not ledger.collisions(), which
+        # returns raw rows): otherwise an old "sonnet" duel rates an orphaned
+        # "sonnet" key while the claude-sonnet-5 cell never sees it.
+        groups: dict[str, list[LedgerRow]] = {}
+        for row in rows:
+            if row.collision_group is not None:
+                groups.setdefault(row.collision_group, []).append(row)
+        for group in groups.values():
+            if len(group) >= 2:
+                self._update_ratings_from_group(group, ratings)
 
         priors = SEED_PRIOR.get(task_class, {})
         models = set(eff_n) | set(priors)

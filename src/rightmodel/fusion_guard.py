@@ -17,7 +17,7 @@ panel seat. All persistent state lives under `rightmodel_home()` (TCC-safe, host
 - **Nested-fusion guard** — `nested_fusion_forbidden()` returns True when
   `RIGHTMODEL_NO_FUSION=1`, which panel-seat subprocesses set so a seat can never re-escalate.
 
-- **Seat breaker** — per-seat circuit breaker reusing `spine.circuit_breaker.CircuitBreaker`
+- **Seat breaker** — per-seat circuit breaker reusing `rightmodel.circuit_breaker.CircuitBreaker`
   (seat name keys the provider slot), persisted at `seat-breaker.json`.
 """
 
