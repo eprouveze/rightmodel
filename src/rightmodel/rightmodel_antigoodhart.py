@@ -12,6 +12,10 @@ matrix may be optimizing a proxy instead of the real objective:
     lagged business metric.
   - ja_bias: Japanese tasks systematically routed away from a non-Western model
     that scores higher on ja.
+  - signal_collapse: a task class's outcome distribution collapsed to one value
+    (e.g. ~all "pass"), meaning the verdict no longer discriminates between models.
+  - noncanonical_class: a large share of ledger rows carry a task class outside
+    TASK_CLASSES, so the matrix (which iterates TASK_CLASSES) never reads them.
 
 All methods are safe on an empty/young ledger — they return [] rather than raise.
 """
@@ -30,6 +34,10 @@ _STARVATION_WINDOW_DAYS = 90
 _JA_MIN_N = 30
 _JA_BIAS_MU_DELTA = 5.0
 _WESTERN_PROVIDERS = frozenset({"claude", "openai", "gemini", "perplexity"})
+_SIGNAL_COLLAPSE_MIN_N = 20
+_SIGNAL_COLLAPSE_SHARE = 0.95
+_NONCANONICAL_MIN_N = 20
+_NONCANONICAL_SHARE = 0.10
 
 
 @dataclass
@@ -37,7 +45,8 @@ class HealthFlag:
     """One anti-Goodhart finding over the ledger/matrix.
 
     kind is one of "starvation" | "escrow_divergence" | "gold_regression" |
-    "ja_bias". severity gates downstream attention: "info" < "warn" < "critical".
+    "ja_bias" | "signal_collapse" | "noncanonical_class". severity gates downstream attention:
+    "info" < "warn" < "critical".
     """
 
     kind: str
@@ -215,6 +224,75 @@ class AntiGoodhart:
                     )
         return flags
 
+    def signal_collapse_flags(self) -> list[HealthFlag]:
+        """Flag task classes whose outcome distribution has collapsed to one value.
+
+        At n>=20 graded outcomes, if one outcome value (e.g. "pass") accounts for
+        >=95% of the class's rows, the verdict has stopped discriminating between
+        models — a Goodhart tell (Acharya: "anything becomes a measure, it's no
+        longer useful"). Critical because a collapsed signal silently disables the
+        matrix for that class while still looking healthy.
+        """
+        flags: list[HealthFlag] = []
+        for task_class in TASK_CLASSES:
+            rows = self.ledger.rows(task_class=task_class)
+            total = len(rows)
+            if total < _SIGNAL_COLLAPSE_MIN_N:
+                continue
+            by_outcome: dict[str, int] = {}
+            for row in rows:
+                by_outcome[row.outcome] = by_outcome.get(row.outcome, 0) + 1
+            outcome, count = max(by_outcome.items(), key=lambda kv: kv[1])
+            share = count / total
+            if share < _SIGNAL_COLLAPSE_SHARE:
+                continue
+            flags.append(
+                HealthFlag(
+                    kind="signal_collapse",
+                    task_class=task_class,
+                    model=None,
+                    detail=(
+                        f"{task_class} outcome={outcome!r} is {share:.1%} of n={total} "
+                        f"graded rows — verdict has stopped discriminating between models"
+                    ),
+                    severity="critical",
+                )
+            )
+        return flags
+
+    def noncanonical_class_flags(self) -> list[HealthFlag]:
+        """Flag a ledger where >=10% of rows (n>=20) carry a non-TASK_CLASSES class.
+
+        Those rows are written but invisible to every TASK_CLASSES-iterating reader,
+        including signal_collapse_flags above, so the share itself is the signal.
+        """
+        rows = self.ledger.rows()
+        total = len(rows)
+        if total < _NONCANONICAL_MIN_N:
+            return []
+        canonical = set(TASK_CLASSES)
+        by_class: dict[str, int] = {}
+        for row in rows:
+            if row.task_class not in canonical:
+                by_class[row.task_class] = by_class.get(row.task_class, 0) + 1
+        off = sum(by_class.values())
+        share = off / total
+        if share < _NONCANONICAL_SHARE:
+            return []
+        top = ", ".join(f"{c}={n}" for c, n in sorted(by_class.items(), key=lambda kv: -kv[1])[:5])
+        return [
+            HealthFlag(
+                kind="noncanonical_class",
+                task_class="*",
+                model=None,
+                detail=(
+                    f"{off} of {total} ledger rows ({share:.1%}) carry a task class outside "
+                    f"TASK_CLASSES and are never read by the matrix (top: {top})"
+                ),
+                severity="warn",
+            )
+        ]
+
     def report(
         self,
         gold_results: list[dict] | None = None,
@@ -226,4 +304,6 @@ class AntiGoodhart:
         flags.extend(self.gold_spotcheck(gold_results or []))
         flags.extend(self.escrow_flags(downstream))
         flags.extend(self.ja_bias_check())
+        flags.extend(self.signal_collapse_flags())
+        flags.extend(self.noncanonical_class_flags())
         return flags

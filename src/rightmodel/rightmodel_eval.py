@@ -25,8 +25,8 @@ from .rightmodel_types import Outcome, TaskClass
 
 try:
     from . import llm_runner
-except ImportError:  # pragma: no cover - import-path fallback for `python -m spine.*`
-    from . import llm_runner  # type: ignore[no-redef]
+except ImportError:  # pragma: no cover - import-path fallback for `python -m rightmodel.*`
+    from rightmodel import llm_runner  # type: ignore[no-redef]
 
 
 @dataclass
@@ -758,16 +758,125 @@ def run_item(item: EvalItem, model: str, *, ledger: RightModelLedger) -> dict:
     }
 
 
+@dataclass
+class SetChurn:
+    """Per-case set-churn comparison between two eval runs on the same item set.
+
+    For stochastic systems (e.g. LLM agents), a score staying identical (e.g. 88 -> 88)
+    can mask churn: one test was fixed while another regressed.
+    Tracking per-case identity distinguishes stable scores from churning scores.
+    """
+
+    fixed: list[str]          # Items that failed in baseline but passed in current
+    regressed: list[str]      # Items that passed in baseline but failed in current
+    still_failing: list[str]  # Items that failed in both baseline and current
+    newly_failing: list[str]  # Alias/subset for regressed items (or unseen failures)
+    unchanged_pass: list[str] # Items that passed in both baseline and current
+    baseline_score: float     # Percentage passing in baseline run (0-100)
+    current_score: float      # Percentage passing in current run (0-100)
+    score_delta: float        # current_score - baseline_score
+    churn_count: int          # len(fixed) + len(regressed)
+
+    def summary(self) -> str:
+        """Human-readable summary of set churn and score delta."""
+        churn_str = (
+            f"score: {self.baseline_score:.1f}% -> {self.current_score:.1f}% "
+            f"(delta: {self.score_delta:+.1f}%) | "
+            f"fixed: {len(self.fixed)} ({', '.join(self.fixed) or 'none'}) | "
+            f"regressed: {len(self.regressed)} ({', '.join(self.regressed) or 'none'}) | "
+            f"still-failing: {len(self.still_failing)} ({', '.join(self.still_failing) or 'none'})"
+        )
+        if self.score_delta == 0.0 and self.churn_count > 0:
+            churn_str += " [NOTE: Score stability masks underlying set-churn]"
+        return churn_str
+
+
+def compute_set_churn(
+    baseline_results: dict[str, bool] | list[dict],
+    current_results: dict[str, bool] | list[dict],
+) -> SetChurn:
+    """Compute per-case churn (fixed, regressed, still-failing) between two runs.
+
+    Accepts either:
+      - dict mapping item_id -> passed (bool)
+      - list of result dicts containing "item" (or "id") and "passed" keys
+    """
+    def _normalize(res: dict[str, bool] | list[dict]) -> dict[str, bool]:
+        if isinstance(res, dict):
+            return {k: bool(v) for k, v in res.items()}
+        norm = {}
+        for r in res:
+            item_id = r.get("item") or r.get("id")
+            if item_id is not None:
+                norm[str(item_id)] = bool(r.get("passed", False))
+        return norm
+
+    base_map = _normalize(baseline_results)
+    curr_map = _normalize(current_results)
+    all_keys = sorted(set(base_map.keys()) | set(curr_map.keys()))
+
+    fixed: list[str] = []
+    regressed: list[str] = []
+    still_failing: list[str] = []
+    newly_failing: list[str] = []
+    unchanged_pass: list[str] = []
+
+    for k in all_keys:
+        in_base = k in base_map
+        in_curr = k in curr_map
+        b_pass = base_map.get(k, False)
+        c_pass = curr_map.get(k, False)
+
+        if in_base and in_curr:
+            if not b_pass and c_pass:
+                fixed.append(k)
+            elif b_pass and not c_pass:
+                regressed.append(k)
+            elif not b_pass and not c_pass:
+                still_failing.append(k)
+            else:
+                unchanged_pass.append(k)
+        elif in_curr and not in_base:
+            # New item in current run
+            if not c_pass:
+                newly_failing.append(k)
+            else:
+                unchanged_pass.append(k)
+        elif in_base and not in_curr:
+            # Item removed in current run; if it failed in base, still_failing or dropped
+            pass
+
+    b_total = len(base_map)
+    c_total = len(curr_map)
+    b_score = (sum(1 for v in base_map.values() if v) / b_total * 100.0) if b_total else 0.0
+    c_score = (sum(1 for v in curr_map.values() if v) / c_total * 100.0) if c_total else 0.0
+
+    return SetChurn(
+        fixed=fixed,
+        regressed=regressed,
+        still_failing=still_failing,
+        newly_failing=newly_failing,
+        unchanged_pass=unchanged_pass,
+        baseline_score=round(b_score, 2),
+        current_score=round(c_score, 2),
+        score_delta=round(c_score - b_score, 2),
+        churn_count=len(fixed) + len(regressed),
+    )
+
+
 def seed(
     models: list[str],
     *,
     classes: list[str] | None = None,
     ledger: RightModelLedger | None = None,
+    baseline_run: dict[str, dict[str, bool]] | None = None,
 ) -> dict:
     """Run ITEM_PACK × models (optionally filtered to ``classes``), return a summary.
 
-    Honors the FOREMAN_LLM_LIVE kill-switch via llm_runner.run (inert when off — those
+    Honors the RIGHTMODEL_LLM_LIVE kill-switch via llm_runner.run (inert when off — those
     rows record as FAIL with a kill_switch reason). Writes synthetic ledger rows.
+    If ``baseline_run`` is provided (dict of model -> {item_id: passed}), computes
+    SetChurn for each model compared to baseline.
     """
     led = ledger if ledger is not None else RightModelLedger()
     items = [i for i in ITEM_PACK if classes is None or i.task_class in classes]
@@ -776,13 +885,26 @@ def seed(
         for model in models:
             results.append(run_item(item, model, ledger=led))
     by_model: dict[str, dict[str, int]] = {}
+    per_case_by_model: dict[str, dict[str, bool]] = {}
     for r in results:
-        bucket = by_model.setdefault(r["model"], {"pass": 0, "fail": 0})
+        m = r["model"]
+        bucket = by_model.setdefault(m, {"pass": 0, "fail": 0})
         bucket["pass" if r["passed"] else "fail"] += 1
+        per_case = per_case_by_model.setdefault(m, {})
+        per_case[r["item"]] = bool(r["passed"])
+
+    churn_by_model: dict[str, SetChurn] = {}
+    if baseline_run:
+        for m, curr_cases in per_case_by_model.items():
+            if m in baseline_run:
+                churn_by_model[m] = compute_set_churn(baseline_run[m], curr_cases)
+
     return {
         "items": len(items),
         "models": len(models),
         "runs": len(results),
         "by_model": by_model,
+        "per_case": per_case_by_model,
+        "churn": churn_by_model,
         "results": results,
     }

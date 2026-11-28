@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .rightmodel_types import rightmodel_home
+from .model_aliases import canonical_model, is_floating_alias
 from .router_policy import model_to_provider
 
 
@@ -38,6 +39,14 @@ class LedgerRow:
       ``origin``      — provenance tag of the producing context (e.g. "heartbeat",
                         "foreman", "arena", "synthetic")
       ``basis``       — short reference to the evidence the outcome rests on
+    Cost provenance (run_usage.py): ``cost_basis`` is "" for rows that predate it or whose
+    producer records no usage; "list-price-equivalent" (flat-rate plan, tokens x list price);
+    "measured" (a real bill); or "unavailable:<reason>" with ``cost_usd`` None. ``usage`` holds
+    the raw token classes, engine, price rule and quota deltas behind the figure.
+    ``cost_estimated`` is True only when ``cost_usd`` is a proxy (cost_basis runner-log-chars |
+    wall-clock-minutes | flat-card-default, lib/rightmodel/cost_estimate.py); real and estimated
+    cost must never be summed as one without separating on it. Older rows read as False.
+
     These fields ATTRIBUTE; they do not gate. ``verified`` is a factual signal set
     by the caller (independently-checked vs self-reported), recorded as given. The
     "AI cannot approve its own work" auto-land rule is Proof-specific governance and
@@ -52,7 +61,7 @@ class LedgerRow:
     provider: str
     outcome: str
     verified: bool
-    cost_usd: float
+    cost_usd: float | None
     difficulty: float
     lang: str
     source: str
@@ -65,6 +74,11 @@ class LedgerRow:
     review_kind: str = "none"
     origin: str = "agent"
     basis: str = ""
+    completion_id: str = ""
+    grader_model_basis: str = ""
+    cost_basis: str = ""
+    usage: dict | None = None
+    cost_estimated: bool = False
 
 
 def is_independently_reviewed(*, author: str, reviewer: str, review_kind: str) -> bool:
@@ -106,7 +120,7 @@ class RightModelLedger:
         model: str,
         outcome: str,
         verified: bool,
-        cost_usd: float,
+        cost_usd: float | None,
         difficulty: float = 0.5,
         lang: str = "en",
         source: str = "production",
@@ -119,6 +133,11 @@ class RightModelLedger:
         review_kind: str = "none",
         origin: str = "agent",
         basis: str = "",
+        completion_id: str = "",
+        grader_model_basis: str = "",
+        cost_basis: str = "",
+        usage: dict | None = None,
+        cost_estimated: bool = False,
     ) -> LedgerRow:
         """Build id/ts/provider, append the row, and return it.
 
@@ -126,6 +145,13 @@ class RightModelLedger:
         vs self-reported), not a governance gate. The provenance fields attribute
         who produced/reviewed it. ``author`` defaults to ``model`` when not given.
         """
+        # One slug = one model version (~/.claude/rules/model-slug-immutability.md):
+        # a floating alias ("opus", "sonnet(subagent)") cannot say which version ran,
+        # so it never enters the ledger. Resolve first (model_aliases.resolve_alias).
+        if is_floating_alias(model):
+            raise ValueError(
+                f"RightModelLedger.append: {model!r} is a floating alias, not a model id; "
+                "record the exact versioned id that ran (e.g. claude-opus-5-5)")
         author = author or model
         row = LedgerRow(
             id="rm-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ") + "-" + uuid.uuid4().hex[:6],
@@ -148,6 +174,11 @@ class RightModelLedger:
             review_kind=review_kind,
             origin=origin,
             basis=basis,
+            completion_id=completion_id,
+            grader_model_basis=grader_model_basis,
+            cost_basis=cost_basis,
+            usage=usage,
+            cost_estimated=cost_estimated,
         )
         self.record(row)
         return row
@@ -175,6 +206,10 @@ class RightModelLedger:
             return out
         return out
 
+    def raw_rows(self) -> list[LedgerRow]:
+        """Append-only audit history, including observations superseded by peers."""
+        return self._iter_rows()
+
     def rows(
         self,
         *,
@@ -184,7 +219,60 @@ class RightModelLedger:
         since_iso: str | None = None,
     ) -> list[LedgerRow]:
         """Return rows matching the given filters (all None → everything)."""
-        result = self._iter_rows()
+        # Collapse before filtering: a peer must replace its self observation even
+        # when callers filter by model/date. Raw JSONL remains the audit history.
+        all_rows = self._iter_rows()
+        # Retract markers (review_kind="retract", written by the ingester from a
+        # peer-grade-retract event) void that completion's peer rows; raw rows stay.
+        retracted = {r.completion_id for r in all_rows if r.review_kind == "retract" and r.completion_id}
+        raw = [r for r in all_rows if r.review_kind != "retract"]
+
+        def fleet_key(row):
+            if row.source != "heartbeat" or not row.basis.startswith("fleet-events-"):
+                return ""
+            return row.basis.split(":label=")[0].split(":verdict_source=")[0].split(":card=")[0]
+
+        def event_time(key):
+            try:
+                dt = datetime.fromisoformat(key.split(":", 1)[1].replace("Z", "+00:00"))
+                return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+            except (IndexError, ValueError):
+                return None
+
+        def work(row):
+            return (row.run_id, row.task_class, canonical_model(row.model, row.ts, row.basis))
+
+        # Pre-link historical peer notes that predate explicit completion IDs.
+        # Use event time, not ingestion order; releases (verified=False) are not completions.
+        completions = {}
+        for row in raw:
+            key = row.completion_id or fleet_key(row)
+            ts = event_time(key)
+            if (row.run_id and ts and row.verified and row.review_kind in ("self", "none")
+                    and ":verdict_source=probe" not in row.basis):
+                completions.setdefault(work(row), []).append((ts, key))
+        result = []
+        positions = {}
+        for row in raw:
+            key = row.completion_id or fleet_key(row)
+            if not row.completion_id and row.review_kind == "ai-peer" and row.reviewer:
+                ts = event_time(key)
+                prior = [(when, k) for when, k in completions.get(work(row), []) if ts and when <= ts]
+                if prior:
+                    key = max(prior)[1]
+            if row.review_kind == "ai-peer" and key in retracted:
+                continue
+            if not key or not row.run_id:
+                result.append(row)
+                continue
+            identity = (row.run_id, key)
+            if identity not in positions:
+                positions[identity] = len(result)
+                result.append(row)
+            # Safe: only the ingester sets completion_id, and it emits just self/ai-peer rows with no
+            # human review or collision/difficulty metadata (test_r2_C_...), so nothing is lost here.
+            elif row.review_kind == "ai-peer" and row.reviewer:
+                result[positions[identity]] = row
         if task_class is not None:
             result = [r for r in result if r.task_class == task_class]
         if model is not None:
@@ -210,7 +298,7 @@ class RightModelLedger:
 
     def stats(self) -> dict:
         """Counts by task_class, model, and source for the substrate report."""
-        rows = self._iter_rows()
+        rows = self.rows()
         by_class: dict[str, int] = {}
         by_model: dict[str, int] = {}
         by_source: dict[str, int] = {}

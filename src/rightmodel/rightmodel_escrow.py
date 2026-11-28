@@ -34,7 +34,7 @@ _CARD_ORIGIN_PREFIX = "heartbeat-card:"
 
 
 def _repo_root() -> Path:
-    # src/rightmodel/rightmodel_escrow.py -> src/rightmodel -> repo root is 2 parents up.
+    # lib/rightmodel/rightmodel_escrow.py → lib/rightmodel → repo root is 2 parents up.
     return Path(__file__).resolve().parents[2]
 
 
