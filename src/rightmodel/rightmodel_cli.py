@@ -48,6 +48,7 @@ try:  # package-relative (python -m spine.rightmodel_cli)
     from .rightmodel_arena import Arena, ArenaMatchup
     from .rightmodel_consumer import delegate as consumer_delegate
     from .rightmodel_freshness import prediction_drift
+    from .rightmodel_guardrails import GuardrailViolationLedger
     from .rightmodel_ledger import RightModelLedger
     from .rightmodel_matrix import CapabilityMatrix
     from .rightmodel_router import RightModelRouter
@@ -61,6 +62,7 @@ except ImportError:  # absolute (python -m agents.business-agent.spine.rightmode
     from .rightmodel_arena import Arena, ArenaMatchup
     from .rightmodel_consumer import delegate as consumer_delegate
     from .rightmodel_freshness import prediction_drift
+    from .rightmodel_guardrails import GuardrailViolationLedger
     from .rightmodel_ledger import RightModelLedger
     from .rightmodel_matrix import CapabilityMatrix
     from .rightmodel_router import RightModelRouter
@@ -325,6 +327,30 @@ def _cmd_battle_ingest(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_violations_record(args: argparse.Namespace) -> int:
+    """violations record: append a guardrail block/warn event for (task_class, model, rule_id)."""
+    v_ledger = GuardrailViolationLedger(args.violations_log)
+    row = v_ledger.append(
+        task_class=args.task_class,
+        model=args.model,
+        rule_id=args.rule_id,
+        severity=args.severity,
+        tool_name=args.tool_name,
+        repair_hint=args.repair_hint,
+        run_id=args.run_id,
+        origin=args.origin,
+    )
+    print(f"{row.id} {row.model} {row.task_class} {row.rule_id} ({row.severity})")
+    return 0
+
+
+def _cmd_violations_report(args: argparse.Namespace) -> int:
+    """violations report: print guardrail violation summary JSON."""
+    v_ledger = GuardrailViolationLedger(args.violations_log)
+    print(json.dumps(v_ledger.summary(), ensure_ascii=False, indent=2))
+    return 0
+
+
 def _build_parser() -> argparse.ArgumentParser:
     """Build the argparse parser with the route/report/seed/record subcommands."""
     parser = argparse.ArgumentParser(
@@ -432,6 +458,24 @@ def _build_parser() -> argparse.ArgumentParser:
     p_battle.add_argument("--auto", action="store_true",
                           help="auto-scored battle (verified=False) instead of human-judged")
     p_battle.set_defaults(func=_cmd_battle_ingest)
+
+    p_viol = sub.add_parser("violations", help="record or summarize guardrail violation telemetry")
+    viol_sub = p_viol.add_subparsers(dest="violations_command", required=True)
+    p_vrec = viol_sub.add_parser("record", help="append one guardrail violation row")
+    p_vrec.add_argument("--task-class", dest="task_class", required=True)
+    p_vrec.add_argument("--model", required=True)
+    p_vrec.add_argument("--rule-id", dest="rule_id", required=True)
+    p_vrec.add_argument("--severity", default="block", help="block|warn")
+    p_vrec.add_argument("--tool-name", dest="tool_name", default="")
+    p_vrec.add_argument("--repair-hint", dest="repair_hint", default="")
+    p_vrec.add_argument("--run-id", dest="run_id", default=None)
+    p_vrec.add_argument("--origin", default="hook")
+    p_vrec.add_argument("--violations-log", dest="violations_log", default=None)
+    p_vrec.set_defaults(func=_cmd_violations_record)
+
+    p_vrep = viol_sub.add_parser("report", help="print guardrail violation summary JSON")
+    p_vrep.add_argument("--violations-log", dest="violations_log", default=None)
+    p_vrep.set_defaults(func=_cmd_violations_report)
 
     return parser
 

@@ -37,6 +37,15 @@ Before a significant action, the agent writes a falsifiable prediction to an app
 
 An `antigoodhart` guard flags predictions that look chosen to be easy to pass, so the meter can't be gamed.
 
+### 4. Guardrail violation telemetry
+
+Deterministic Semantic Envelope hooks keep dangerous side effects from landing, which creates a blind spot if only outcome failures penalize a model. `rightmodel_guardrails` logs `(model, task_class, rule_id)` violations out of band, applies a bounded capability penalty in `CapabilityMatrix`, and raises `guardrail_violation` flags in `AntiGoodhart` so models that repeatedly attempt blocked actions lose autonomy even when hooks save them.
+
+```bash
+rightmodel violations record --task-class coding --model gpt-5.4-mini --rule-id ENV-FORCE-PUSH
+rightmodel violations report
+```
+
 ## Install
 
 ```bash
@@ -156,6 +165,7 @@ If no configuration file is present, a baseline fixture catalog is loaded automa
 | `rightmodel_router` | the taint → availability → capability → cost cascade |
 | `rightmodel_matrix` | capability matrix (which models can do which classes) |
 | `rightmodel_ledger` | the append-only outcome ledger |
+| `rightmodel_guardrails` | out-of-band guardrail violation ledger and bounded cell penalty |
 | `rightmodel_arena`, `rightmodel_pairing`, `rightmodel_eval` | the council and its scoring |
 | `rightmodel_shadow` | shadow mode: run every decision twice to measure graduation |
 | `rightmodel_antigoodhart` | guards against predictions chosen to be easy to pass |
