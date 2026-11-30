@@ -12,13 +12,14 @@ Add three typed System-1 classes (or a `system1` lane taxonomy alongside `TaskCl
 |---|---|---|---|
 | `system1_noul` | Binary probability `[0..1]` with uncertainty band (`0.30–0.70` = `NO_OPINION`) | ~200–350ms / ~$0.00002 | `auto` (offline golden replay) |
 | `system1_choice` | Bounded categorical choice + mandatory escape hatch (`freeform` / `none`) | ~200–350ms / ~$0.00002 | `auto` (collision eval) |
-| `system1_score` | Ordinal ranking / relevance score across `<= 200` items | ~1–2.5s parallel batch | `auto` (NDCG / lexical-trap suite) |
+| `system1_score` | Ordinal ranking / relevance score across `<= 200` items (local fast-path <2ms; bounded parallel batch with hard deadline & fail-neutral fallback) | <2ms local / 1–2.5s bounded batch | `auto` (NDCG / lexical-trap suite) |
 
 ## 2. Routing Cascade (`taint → availability → capability → cost`)
 
-1. **Taint (`TaintClass` in `action_receipt.py`):**
-   - `AUTH_SECRETS`, `PAYMENT_DATA`, `CUSTOMER_PII`, `PROSPECT_PII`, `VOICE_DNA`, `FAMILY_PERSONAL`: **blocked** from external System-1 APIs (TypeSafe Jev) unless an explicit ZDR / self-hosted endpoint (e.g. local Qwen reranker or self-hosted Cloudflare Clef) is cleared.
-   - `PUBLIC` and cleared `INTERNAL` / `PRIVATE_REPO_CODE` (when explicitly allowlisted per capability): permitted for external System-1 calls.
+1. **Taint (`TaintClass` in `action_receipt.py`) — enforced pre-call, deny by default:**
+   - `AUTH_SECRETS`: **unconditionally blocked** from ALL models and System-1 endpoints (never sent even to ZDR or self-hosted endpoints).
+   - `PAYMENT_DATA`, `CUSTOMER_PII`, `PROSPECT_PII`, `VOICE_DNA`, `FAMILY_PERSONAL`, `INFERRED_PII`, `UNPUBLISHED_STRATEGY`, `STEALTH_IDENTITY_LINKAGE`, `REPLY_CONTENT` (and any future/unnamed `TaintClass` by default): **denied** from external System-1 APIs (TypeSafe Jev); only eligible if explicitly cleared for an approved local/ZDR endpoint.
+   - `PUBLIC` and explicitly allowlisted `INTERNAL` / `PRIVATE_REPO_CODE` capabilities: permitted for cleared System-1 calls, enforced directly in the System-1 call path before dispatch.
 2. **Availability (`circuit_breaker.py`):**
    - Any System-1 call **must fail neutral** (`None` / `NO_OPINION`), falling back cleanly to the caller's deterministic local scorer.
 3. **Capability & Anti-Goodhart Guard:**
