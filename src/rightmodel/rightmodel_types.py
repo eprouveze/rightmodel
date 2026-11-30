@@ -59,6 +59,51 @@ SCORING_MODE: dict[str, str] = {
 }
 
 
+SYSTEM1_TASK_CLASSES: tuple[str, ...] = (
+    "system1_noul",
+    "system1_choice",
+    "system1_score",
+)
+
+
+class System1TaskClass(str, Enum):
+    """Typed sub-second System-1 decision primitives (separate from generative TaskClass)."""
+
+    NOUL = "system1_noul"
+    CHOICE = "system1_choice"
+    SCORE = "system1_score"
+
+
+SYSTEM1_SCORING_MODE: dict[str, str] = {
+    "system1_noul": "auto",
+    "system1_choice": "auto",
+    "system1_score": "auto",
+}
+
+
+_SYSTEM1_MODEL_PREFIXES: tuple[str, ...] = (
+    "jev-",
+    "typesafe-",
+    "local-heuristic",
+    "system1-",
+)
+
+
+def is_system1_task_class(task_class: str) -> bool:
+    """True when task_class identifies a sub-second System-1 decision lane."""
+    return bool(task_class) and task_class.strip().lower() in SYSTEM1_TASK_CLASSES
+
+
+def is_system1_model(model: str) -> bool:
+    """True when model names a System-1 classifier/reranker or System-1 lane."""
+    if not model:
+        return False
+    normalized = model.strip().lower()
+    if normalized in SYSTEM1_TASK_CLASSES:
+        return True
+    return normalized.startswith(_SYSTEM1_MODEL_PREFIXES)
+
+
 class Outcome(str, Enum):
     """Independently-resolvable result of one delegated task."""
 

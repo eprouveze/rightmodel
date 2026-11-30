@@ -19,7 +19,11 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .rightmodel_types import rightmodel_home
+from .rightmodel_types import (
+    is_system1_model,
+    is_system1_task_class,
+    rightmodel_home,
+)
 from .router_policy import model_to_provider
 
 
@@ -70,15 +74,36 @@ class LedgerRow:
 def is_independently_reviewed(*, author: str, reviewer: str, review_kind: str) -> bool:
     """Descriptive helper: did a genuine second party review this outcome?
 
-    True when review_kind is ai-peer/human, a reviewer is recorded, and the
-    reviewer differs from the author. This only *describes* the provenance — it
-    does NOT gate ``verified`` (that is the caller's factual call) and is not the
-    Proof 'AI cannot approve its own work' rule, which lives in Proof. Callers may
-    use it to decide what ``verified`` value to record.
+    True when review_kind is ai-peer/human, a reviewer is recorded, the
+    reviewer differs from the author, and the reviewer is not a System-1 engine
+    (One-Second Boundary: sub-second System-1 models cannot independently settle claims).
     """
+    if review_kind.strip().lower() == "system1" or is_system1_model(reviewer):
+        return False
     return bool(
         review_kind in ("ai-peer", "human") and reviewer and reviewer != author
     )
+
+
+def _assert_ledger_settlement_allowed(
+    *,
+    task_class: str,
+    verified: bool,
+    reviewer: str = "",
+    review_kind: str = "none",
+) -> None:
+    if not verified:
+        return
+    if is_system1_task_class(task_class):
+        raise ValueError(
+            f"One-Second Boundary: task_class={task_class!r} cannot record verified=True; "
+            "only deterministic checks, System-2 reviewers, or humans may settle outcome claims"
+        )
+    if review_kind.strip().lower() == "system1" or is_system1_model(reviewer):
+        raise ValueError(
+            f"One-Second Boundary: reviewer={reviewer or review_kind!r} is a System-1 engine and "
+            "cannot settle verified outcome-ledger rows"
+        )
 
 
 class RightModelLedger:
@@ -92,6 +117,12 @@ class RightModelLedger:
 
     def record(self, row: LedgerRow) -> None:
         """Append one row as a JSONL line, flushing and fsync'ing to disk."""
+        _assert_ledger_settlement_allowed(
+            task_class=row.task_class,
+            verified=row.verified,
+            reviewer=row.reviewer,
+            review_kind=row.review_kind,
+        )
         self.path.parent.mkdir(parents=True, exist_ok=True)
         line = json.dumps(asdict(row), ensure_ascii=False, separators=(",", ":"))
         with open(self.path, "a", encoding="utf-8") as fh:
