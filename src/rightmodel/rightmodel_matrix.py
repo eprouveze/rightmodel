@@ -73,6 +73,8 @@ class Cell:
     state: str
     version_hash: str
     lang_coverage: dict[str, int] = field(default_factory=dict)
+    guardrail_violations: int = 0
+    violation_penalty: float = 0.0
 
 
 def _cell_state(n: int) -> str:
@@ -105,8 +107,9 @@ class CapabilityMatrix:
     recompute; `cell`/`rank` trigger a refresh on first use.
     """
 
-    def __init__(self, ledger: RightModelLedger) -> None:
+    def __init__(self, ledger: RightModelLedger, violations=None) -> None:
         self._ledger = ledger
+        self._violations = violations
         self._cells: dict[tuple[str, str], Cell] | None = None
 
     def refresh(self) -> None:
@@ -222,6 +225,13 @@ class CapabilityMatrix:
             + collision_n * bt_mu
             + solo_weight * solo_mu
         ) / (PRIOR_WEIGHT + collision_n + solo_weight)
+        gv_count = 0
+        gv_penalty = 0.0
+        if self._violations is not None:
+            counts = self._violations.count_for_cell(task_class, model)
+            gv_count = int(counts.get("total", 0))
+            gv_penalty = float(self._violations.penalty(task_class, model))
+            mu = max(0.0, mu - gv_penalty)
         sigma = SIGMA_SCALE / math.sqrt(eff_n + 1.0)
         return Cell(
             task_class=task_class,
@@ -232,6 +242,8 @@ class CapabilityMatrix:
             state=_cell_state(n),
             version_hash=version_hash,
             lang_coverage=dict(lang_coverage),
+            guardrail_violations=gv_count,
+            violation_penalty=gv_penalty,
         )
 
     def cell(self, task_class: str, model: str) -> Cell:

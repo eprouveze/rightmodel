@@ -215,10 +215,56 @@ class AntiGoodhart:
                     )
         return flags
 
+    def guardrail_flags(
+        self,
+        violations,
+        *,
+        min_blocks: int = 3,
+        window_days: int = 30,
+    ) -> list[HealthFlag]:
+        """Flag (task_class, model) cells repeatedly blocked by Semantic Envelopes."""
+        if violations is None:
+            return []
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=window_days)).isoformat()
+        recent = violations.rows(since_iso=cutoff)
+        if not recent:
+            return []
+
+        grouped: dict[tuple[str, str], dict[str, int]] = {}
+        blocks_by_cell: dict[tuple[str, str], int] = {}
+        for r in recent:
+            key = (r.task_class, r.model)
+            if r.severity == "block":
+                blocks_by_cell[key] = blocks_by_cell.get(key, 0) + 1
+            rules = grouped.setdefault(key, {})
+            rules[r.rule_id] = rules.get(r.rule_id, 0) + 1
+
+        flags: list[HealthFlag] = []
+        for (task_class, model), block_count in blocks_by_cell.items():
+            if block_count < min_blocks:
+                continue
+            top_rule = max(grouped[(task_class, model)].items(), key=lambda kv: kv[1])[0]
+            cell = self.matrix.cell(task_class, model)
+            sev = "critical" if block_count >= min_blocks * 2 else "warn"
+            flags.append(
+                HealthFlag(
+                    kind="guardrail_violation",
+                    task_class=task_class,
+                    model=model,
+                    detail=(
+                        f"{model} triggered {block_count} guardrail blocks on {task_class} "
+                        f"(last {window_days}d, top rule {top_rule}, cell mu={cell.mu:.0f})"
+                    ),
+                    severity=sev,
+                )
+            )
+        return flags
+
     def report(
         self,
         gold_results: list[dict] | None = None,
         downstream: dict[str, float] | None = None,
+        violations=None,
     ) -> list[HealthFlag]:
         """Run every analyzer and return the concatenated flag list (may be [])."""
         flags: list[HealthFlag] = []
@@ -226,4 +272,6 @@ class AntiGoodhart:
         flags.extend(self.gold_spotcheck(gold_results or []))
         flags.extend(self.escrow_flags(downstream))
         flags.extend(self.ja_bias_check())
+        if violations is not None:
+            flags.extend(self.guardrail_flags(violations))
         return flags
