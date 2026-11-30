@@ -1,7 +1,7 @@
 # Plan: System-1 Decision Lane in RightModel
 
 - **Date:** 2026-11-30
-- **Status:** Proposed design (awaiting Emmanuel's go before implementation)
+- **Status:** Implemented (`feat/system-one-decision-lane`)
 - **Context:** RightModel (`src/rightmodel/rightmodel_types.py`) currently defines 10 generative `TaskClass` values (`coding`, `content_writing`, `design`, `planning_pm`, `marketing`, `data_analysis`, `debugging`, `testing`, `security_check`, `research`). It does not yet model sub-second System-1 decision primitives (`binary_noul`, `bounded_choice`, `semantic_score`) used by UI action autocomplete, bounded catalog filters, and shadow triage gates.
 
 ## 1. Proposed Typed `system1` Task Classes

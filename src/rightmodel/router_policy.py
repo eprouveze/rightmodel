@@ -61,6 +61,7 @@ class Provider(str, Enum):
     MINIMAX = "minimax"
     OPENAI = "openai"
     PERPLEXITY = "perplexity"
+    TYPESAFE = "typesafe"
     UNKNOWN = "unknown"
 
 
@@ -123,6 +124,10 @@ _OPENAI_ALLOWED: frozenset[TaintClass] = frozenset(
     }
 )
 
+_TYPESAFE_ALLOWED: frozenset[TaintClass] = frozenset(
+    {_T.PUBLIC, _T.INTERNAL, _T.PRIVATE_REPO_CODE}
+)
+
 _UNKNOWN_ALLOWED: frozenset[TaintClass] = frozenset({_T.PUBLIC, _T.INTERNAL})
 
 _PROVIDER_ALLOWLIST: dict[Provider, frozenset[TaintClass]] = {
@@ -133,6 +138,7 @@ _PROVIDER_ALLOWLIST: dict[Provider, frozenset[TaintClass]] = {
     Provider.KIMI: _DEEPSEEK_KIMI_ALLOWED,
     Provider.MINIMAX: _MINIMAX_ALLOWED,
     Provider.OPENAI: _OPENAI_ALLOWED,
+    Provider.TYPESAFE: _TYPESAFE_ALLOWED,
     Provider.UNKNOWN: _UNKNOWN_ALLOWED,
 }
 
@@ -201,6 +207,8 @@ def model_to_provider(model: str) -> Provider:
         return Provider.OPENAI
     if m.startswith("sonar-") or m.startswith("perplexity-"):
         return Provider.PERPLEXITY
+    if m.startswith("jev-") or m.startswith("typesafe-"):
+        return Provider.TYPESAFE
     return Provider.UNKNOWN
 
 

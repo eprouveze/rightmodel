@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field
 
 from . import llm_runner
 from .rightmodel_eval import EvalItem, score as grader_score
-from .rightmodel_types import Outcome
+from .rightmodel_types import Outcome, is_system1_model, is_system1_task_class
 
 DEFAULT_JUDGE = "claude-sonnet-4-6"
 _PASS_AT = 70.0
@@ -83,6 +83,11 @@ def judge(task_class: str, prompt: str, output: str, *,
     silently inflates quality. ``verified`` is True only when the judge is a different model
     than the one that produced the output (an AI cannot independently verify its own work).
     """
+    if is_system1_model(judge_model) or is_system1_task_class(judge_model):
+        raise ValueError(
+            f"One-Second Boundary: judge_model={judge_model!r} is a System-1 engine and "
+            "cannot serve as a quality verifier"
+        )
     judge_prompt = (
         f"You are grading how well an AI response accomplishes a task.\n"
         f"Task class: {task_class}\n"
