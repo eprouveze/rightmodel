@@ -7,7 +7,7 @@ name = "rightmodel"
 version = "0.1.0"
 description = "Earn-as-you-route model selection: a taint/availability/capability/cost cascade, a multi-provider council, and a falsifiable outcome ledger that earns autonomy per model and task-class."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.13"
 license = { text = "MIT" }
 authors = [{ name = "Emmanuel Prouveze" }]
 dependencies = ["pydantic>=2"]
@@ -15,8 +15,19 @@ dependencies = ["pydantic>=2"]
 [project.optional-dependencies]
 test = ["pytest>=8"]
 
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.11"]
+
 [project.scripts]
 rightmodel = "rightmodel.rightmodel_cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.ruff]
+target-version = "py313"
+
+[tool.ruff.lint]
+# Minimal enforced rule set (syntax errors and undefined names).
+# Broader lint debt is tracked separately; no mass reformat in W2.
+select = ["E9", "F63", "F7", "F82"]
