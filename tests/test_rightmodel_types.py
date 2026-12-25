@@ -72,7 +72,8 @@ def test_outcome_values() -> None:
     assert Outcome.PASS == "pass"
     assert Outcome.FAIL == "fail"
     assert Outcome.PARTIAL == "partial"
-    assert {o.value for o in Outcome} == {"pass", "fail", "partial"}
+    assert Outcome.NOT_EXECUTED == "not_executed"
+    assert {o.value for o in Outcome} == {"pass", "fail", "partial", "not_executed"}
 
 
 def test_cell_state_values() -> None:

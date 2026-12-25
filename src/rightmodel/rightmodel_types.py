@@ -110,6 +110,7 @@ class Outcome(str, Enum):
     PASS = "pass"
     FAIL = "fail"
     PARTIAL = "partial"
+    NOT_EXECUTED = "not_executed"  # runner exited 0 without doing the card; scores like a fail
 
 
 class CellState(str, Enum):

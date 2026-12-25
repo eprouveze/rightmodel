@@ -75,12 +75,17 @@ CANDIDATES: dict[str, list[str]] = _DynamicDict("candidates", _DEFAULT_FIXTURE_C
 SEED_PRIOR: dict[str, dict[str, float]] = _DynamicDict("priors", _DEFAULT_FIXTURE_PRIORS)
 
 
-def blended_cost(model: str) -> float:
+def blended_cost(
+    model: str, snapshot: dict | None = None, *, byok_harness: bool = False
+) -> float:
     """Blended ranking cost (USD/1M): input*0.25 + output*0.75.
 
     Cheaper = lower. Unknown model → float("inf") so it sorts last and never wins
     a cost-min tie. Weighting favours output tokens, the dominant cost in practice.
+    Optional ``snapshot`` and ``byok_harness`` arguments are accepted for
+    compatibility with quota-aware callers.
     """
+    _ = (snapshot, byok_harness)
     return get_active_catalog().blended_cost(model)
 
 

@@ -112,3 +112,27 @@ def test_router_with_custom_catalog(tmp_path: Path):
     decision = router.choose(task_class="coding", taint_set={TaintClass.PUBLIC})
     assert decision.model in {"cheap-agent", "pro-agent"}
     assert decision.candidates_considered == ["cheap-agent", "pro-agent"]
+
+
+def test_blended_cost_accepts_optional_snapshot_and_byok_harness() -> None:
+    from rightmodel.model_prices import blended_cost
+
+    base = blended_cost("gpt-4o-mini")
+    assert blended_cost("gpt-4o-mini", snapshot={"accounts": []}) == base
+    assert blended_cost("gpt-4o-mini", snapshot=None, byok_harness=True) == base
+
+
+def test_is_independent_family_and_aggregator_provider() -> None:
+    from rightmodel.router_policy import Provider, is_independent_family, model_to_provider
+
+    assert model_to_provider("openrouter/auto") is Provider.AGGREGATOR
+    assert model_to_provider("aggregator/mix") is Provider.AGGREGATOR
+    assert is_independent_family(Provider.CLAUDE, Provider.OPENAI) is True
+    assert is_independent_family(Provider.CLAUDE, Provider.CLAUDE) is False
+    # Aggregators and missing values fail closed.
+    assert is_independent_family(Provider.AGGREGATOR, Provider.OPENAI) is False
+    assert is_independent_family(Provider.CLAUDE, Provider.AGGREGATOR) is False
+    assert is_independent_family(None, Provider.OPENAI) is False
+    # An unrecognised model is not evidence of independence, on either side.
+    assert is_independent_family(Provider.UNKNOWN, Provider.OPENAI) is False
+    assert is_independent_family(Provider.CLAUDE, "unknown") is False

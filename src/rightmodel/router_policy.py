@@ -62,6 +62,7 @@ class Provider(str, Enum):
     OPENAI = "openai"
     PERPLEXITY = "perplexity"
     TYPESAFE = "typesafe"
+    AGGREGATOR = "aggregator"
     UNKNOWN = "unknown"
 
 
@@ -129,6 +130,7 @@ _TYPESAFE_ALLOWED: frozenset[TaintClass] = frozenset(
 )
 
 _UNKNOWN_ALLOWED: frozenset[TaintClass] = frozenset({_T.PUBLIC, _T.INTERNAL})
+_AGGREGATOR_ALLOWED: frozenset[TaintClass] = _UNKNOWN_ALLOWED
 
 _PROVIDER_ALLOWLIST: dict[Provider, frozenset[TaintClass]] = {
     Provider.CLAUDE: _CLAUDE_TIER_ALLOWED,
@@ -139,6 +141,7 @@ _PROVIDER_ALLOWLIST: dict[Provider, frozenset[TaintClass]] = {
     Provider.MINIMAX: _MINIMAX_ALLOWED,
     Provider.OPENAI: _OPENAI_ALLOWED,
     Provider.TYPESAFE: _TYPESAFE_ALLOWED,
+    Provider.AGGREGATOR: _AGGREGATOR_ALLOWED,
     Provider.UNKNOWN: _UNKNOWN_ALLOWED,
 }
 
@@ -209,7 +212,41 @@ def model_to_provider(model: str) -> Provider:
         return Provider.PERPLEXITY
     if m.startswith("jev-") or m.startswith("typesafe-"):
         return Provider.TYPESAFE
+    if (
+        m.startswith("openrouter/")
+        or m.startswith("union-")
+        or m.startswith("pareto")
+        or m.startswith("aggregator/")
+        or m.startswith("aggregator-")
+        or m.startswith("router/")
+    ):
+        return Provider.AGGREGATOR
     return Provider.UNKNOWN
+
+
+# Providers whose underlying model family is not established.
+_UNESTABLISHED = frozenset({Provider.AGGREGATOR.value, Provider.UNKNOWN.value})
+
+
+def is_established_family(provider: str | Provider | None) -> bool:
+    """True when the provider names a real vendor, not a router or an unrecognised model."""
+    if not provider:
+        return False
+    value = provider.value if isinstance(provider, Provider) else str(provider).lower()
+    return value not in _UNESTABLISHED
+
+
+def is_independent_family(a: str | Provider | None, b: str | Provider | None) -> bool:
+    """Check if two providers represent established independent families.
+
+    Fails CLOSED (returns False) when either side is an aggregator or an unknown model,
+    rather than comparing strings for inequality.
+    """
+    if not is_established_family(a) or not is_established_family(b):
+        return False
+    val_a = a.value if isinstance(a, Provider) else str(a).lower()
+    val_b = b.value if isinstance(b, Provider) else str(b).lower()
+    return val_a != val_b
 
 
 # ---- Core check ---------------------------------------------------------------------
