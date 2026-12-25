@@ -224,18 +224,28 @@ def model_to_provider(model: str) -> Provider:
     return Provider.UNKNOWN
 
 
+# Providers whose underlying model family is not established.
+_UNESTABLISHED = frozenset({Provider.AGGREGATOR.value, Provider.UNKNOWN.value})
+
+
+def is_established_family(provider: str | Provider | None) -> bool:
+    """True when the provider names a real vendor, not a router or an unrecognised model."""
+    if not provider:
+        return False
+    value = provider.value if isinstance(provider, Provider) else str(provider).lower()
+    return value not in _UNESTABLISHED
+
+
 def is_independent_family(a: str | Provider | None, b: str | Provider | None) -> bool:
     """Check if two providers represent established independent families.
 
-    Fails CLOSED (returns False) when either side is an aggregator or unestablished,
+    Fails CLOSED (returns False) when either side is an aggregator or an unknown model,
     rather than comparing strings for inequality.
     """
-    if not a or not b:
+    if not is_established_family(a) or not is_established_family(b):
         return False
     val_a = a.value if isinstance(a, Provider) else str(a).lower()
     val_b = b.value if isinstance(b, Provider) else str(b).lower()
-    if val_a == Provider.AGGREGATOR.value or val_b == Provider.AGGREGATOR.value:
-        return False
     return val_a != val_b
 
 

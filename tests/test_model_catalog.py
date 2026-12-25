@@ -133,3 +133,6 @@ def test_is_independent_family_and_aggregator_provider() -> None:
     assert is_independent_family(Provider.AGGREGATOR, Provider.OPENAI) is False
     assert is_independent_family(Provider.CLAUDE, Provider.AGGREGATOR) is False
     assert is_independent_family(None, Provider.OPENAI) is False
+    # An unrecognised model is not evidence of independence, on either side.
+    assert is_independent_family(Provider.UNKNOWN, Provider.OPENAI) is False
+    assert is_independent_family(Provider.CLAUDE, "unknown") is False
